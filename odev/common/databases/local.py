@@ -790,26 +790,18 @@ class LocalDatabase(PostgresConnectorMixin, Database):
                 return self._restore_buffered_sql(tracker, dump, bytes_count, mode, fast_mode=False)
 
             if mode == "sql":
-                odev_psql_version = OdoobinProcess.get_psql_version()
-                dump_psql_version = re.search(
-                    r"Dumped from database version (\d+\.\d+)", dump.read(4000).decode()
-                ).group(1)
-                logger.warning(
-                    "This could be a PostgreSQL version mismatch between the dump and the installed psql client:\n"
-                    f"- Dump version:  {dump_psql_version}\n"
-                    f"- Local version: {odev_psql_version}\n"
-                )
-
-                if Version(dump_psql_version) > odev_psql_version:
-                    logger.warning("Consider upgrading your local PostgreSQL installation")
+                self._buffered_sql_compare_versions(dump)
 
             raise OdevError("Restore aborted") from error
 
         psql_process.stdin.close()
         thread.join()
 
-        if psql_process.returncode or (errors := psql_process.stderr.read().decode().replace("\n" * 3, "\n")):
-            logger.error(f"Errors occurred during the restore process:\n{errors}")
+        errors = cast(IO[bytes], psql_process.stderr).read().decode().replace("\n" * 3, "\n")
+        exit_code = psql_process.wait()
+
+        if errors or exit_code:
+            logger.error(f"Errors occurred during the restore process (exit code {exit_code}):\n{errors}")
 
         return thread
 
@@ -942,6 +934,28 @@ class LocalDatabase(PostgresConnectorMixin, Database):
             logger.info(f"Current PostgreSQL version: {odev_psql_version}")
             logger.info(f"Supported PostgreSQL versions:\n{supported_versions}")
             raise OdevError("Restore aborted")
+
+    def _buffered_sql_compare_versions(self, dump: gzip.GzipFile | bz2.BZ2File | IO[bytes]) -> None:
+        """Warn that the dump and the local PostgreSQL versions could be incompatible.
+
+        :param dump: The dump file that could not be restored.
+        """
+        dump.seek(0)
+
+        # Searched as bytes: the end of the chunk can fall in the middle of a multi-byte character
+        if not (dump_version_match := re.search(rb"Dumped from database version (\d+\.\d+)", dump.read(4000))):
+            return
+
+        dump_psql_version = Version(dump_version_match.group(1).decode())
+        odev_psql_version = OdoobinProcess.get_psql_version()
+        logger.warning(
+            "This could be a PostgreSQL version mismatch between the dump and the installed psql client:\n"
+            f"- Dump version:  {dump_psql_version}\n"
+            f"- Local version: {odev_psql_version}\n"
+        )
+
+        if odev_psql_version and dump_psql_version > odev_psql_version:
+            logger.warning("Consider upgrading your local PostgreSQL installation")
 
     def _buffered_sql_restore_command(self, mode: Literal["sql", "dump"], fast_mode: bool = True) -> str:
         """Build the command to restore SQL data from a buffered dump file.
