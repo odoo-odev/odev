@@ -935,6 +935,24 @@ class LocalDatabase(PostgresConnectorMixin, Database):
             logger.info(f"Supported PostgreSQL versions:\n{supported_versions}")
             raise OdevError("Restore aborted")
 
+    def _buffered_sql_restore_command(self, mode: Literal["sql", "dump"], fast_mode: bool = True) -> str:
+        """Build the command to restore SQL data from a buffered dump file.
+
+        :param mode: Whether working with plain SQL files or a dump;
+        :param fast_mode: Whether to run the restore in fast mode.
+        :return: The command to restore SQL data from a buffered dump file.
+        """
+        command = "psql" if mode != "dump" else "pg_restore --disable-triggers --no-owner --no-privileges"
+        command += f" --dbname {self.name}"
+
+        if fast_mode:
+            command += " --single-transaction"
+
+            if mode == "sql":
+                command += " -v ON_ERROR_STOP=1"
+
+        return command
+
     def _buffered_sql_compare_versions(self, dump: gzip.GzipFile | bz2.BZ2File | IO[bytes]) -> None:
         """Warn that the dump and the local PostgreSQL versions could be incompatible.
 
@@ -956,24 +974,6 @@ class LocalDatabase(PostgresConnectorMixin, Database):
 
         if odev_psql_version and dump_psql_version > odev_psql_version:
             logger.warning("Consider upgrading your local PostgreSQL installation")
-
-    def _buffered_sql_restore_command(self, mode: Literal["sql", "dump"], fast_mode: bool = True) -> str:
-        """Build the command to restore SQL data from a buffered dump file.
-
-        :param mode: Whether working with plain SQL files or a dump;
-        :param fast_mode: Whether to run the restore in fast mode.
-        :return: The command to restore SQL data from a buffered dump file.
-        """
-        command = "psql" if mode != "dump" else "pg_restore --disable-triggers --no-owner --no-privileges"
-        command += f" --dbname {self.name}"
-
-        if fast_mode:
-            command += " --single-transaction"
-
-            if mode == "sql":
-                command += " -v ON_ERROR_STOP=1"
-
-        return command
 
     def _buffered_sql_enable_extensions(self, dump: gzip.GzipFile | bz2.BZ2File | IO[bytes]):
         """Enable PostgreSQL extensions before restoring the dump.
