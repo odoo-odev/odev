@@ -296,6 +296,12 @@ class PythonEnv:
             message=f"Installing python packages:\n{string.join_bullet(self.__format_packages(packages))}",
         )
 
+    def upgrade_pip(self) -> bool:
+        """Upgrade pip to its latest version.
+        :return: Whether the upgrade succeeded.
+        """
+        return bash.execute(f"{self.pip} install --upgrade pip --quiet --no-color", raise_on_error=False) is not None
+
     def install_requirements(self, path: Path | str):
         """Install packages from a requirements.txt file.
         :param path: Path to the requirements.txt file or the containing directory.
