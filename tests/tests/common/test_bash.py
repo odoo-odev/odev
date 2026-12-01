@@ -123,6 +123,49 @@ class TestCommonBashStream(OdevTestCase):
             list(bash.stream("echo failing; exit 3"))
 
 
+class TestCommonBashStreamNoTerminal(OdevTestCase):
+    """Streaming a command without a terminal, as from an agent's shell, should still yield all its output."""
+
+    def setUp(self):
+        super().setUp()
+        stdin = open(os.devnull, "rb")  # noqa: SIM115
+        self.addCleanup(stdin.close)
+
+        patcher = patch.object(bash.sys, "stdin", stdin)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_01_stream_yields_standard_error(self):
+        """What is written to the standard error should be yielded along with the standard output."""
+        self.assertEqual(list(bash.stream("echo out; echo err >&2")), ["out", "err"])
+
+    def test_02_stream_yields_output_before_failure(self):
+        """A command that fails should have its output yielded before the error is raised."""
+        lines = []
+
+        with self.assertRaises(CalledProcessError):
+            lines.extend(bash.stream("echo failing >&2; exit 3"))
+
+        self.assertEqual(lines, ["failing"])
+
+    def test_03_stream_passes_input(self):
+        """Input data should be passed to the command."""
+        self.assertEqual(list(bash.stream("cat", input_data="first\nlast")), ["first", "last"])
+
+    def test_04_stream_is_silent_when_abandoned(self):
+        """A caller that stops reading a failing command should not have an error raised behind its back."""
+        lines = bash.stream("seq 1 20000; echo Failed; exit 1")
+
+        with patch.object(bash.sys, "unraisablehook") as unraisable:
+            for line in lines:
+                if line == "Failed":
+                    break
+
+            lines.close()
+
+        unraisable.assert_not_called()
+
+
 class TestCommonBashSudo(OdevTestCase):
     """Elevation should be attempted once a command fails, and only with a password at hand.
 
