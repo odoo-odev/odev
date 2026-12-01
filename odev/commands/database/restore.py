@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 class RestoreCommand(DatabaseCommand):
     """Restore a dump file on the local filesystem to a database.
     This will effectively replace all data in the target database.
+    With `--lang`, the language of every user is set once the database has been restored and neutralized.
     """
 
     _name = "restore"
@@ -24,6 +25,16 @@ class RestoreCommand(DatabaseCommand):
         Only used on local databases.
         """,
     )
+    lang = args.String(
+        aliases=["-l", "--lang"],
+        description="""Set the language of every user to this code (e.g. 'en_GB', 'fr_BE') after the database has been
+        restored or created. Users keep their language if omitted.
+        """,
+    )
+    install_lang = args.Flag(
+        aliases=["--install-lang"],
+        description="If the given language in --lang is not installed then install it without prompting for confirmation.",
+    )
 
     _database_allowed_platforms = ["local"]
 
@@ -33,6 +44,9 @@ class RestoreCommand(DatabaseCommand):
         return False
 
     def run(self):
+        if self.args.install_lang and not self.args.lang:
+            raise self.error("--install-lang requires --lang")
+
         file = self.args.backup
         if not file.is_file():
             logger.error(f"Invalid dump file {file}")
@@ -41,6 +55,7 @@ class RestoreCommand(DatabaseCommand):
         self.check_database()
         self.restore_backup(file)
         self.neutralize_backup()
+        self.set_language()
 
     def neutralize_backup(self):
         """Neutralize the database after the dump has been restored."""
@@ -78,3 +93,21 @@ class RestoreCommand(DatabaseCommand):
                 self._database.create()
 
             logger.info(f"Created empty database {self._database.name!r}")
+
+    def set_language(self):
+        """Set the language of every user."""
+        if not self.args.lang:
+            return
+
+        succeeded = self.odev.run_command(
+            "language",
+            self.args.lang,
+            *(["--install-lang"] if self.args.install_lang else []),
+            database=self._database,
+            history=False,
+        )
+
+        if not succeeded:
+            raise self.error(
+                f"Database {self._database.name!r} was restored but the language of its users could not be set"
+            )
