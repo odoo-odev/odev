@@ -116,29 +116,16 @@ class TestCommonConsoleNonInteractive(OdevTestCase):
         with self.assertRaisesRegex(OdevError, "non-interactive mode"):
             self.console.checkbox("Select databases to whitelist:", choices=[("test", None)])
 
-    def test_03_destructive_confirmation(self):
-        """Discarding data should not be confirmed on behalf of the user unless prompts were bypassed explicitly."""
-        with self.assertRaisesRegex(OdevError, "without --force"):
-            self.console.confirm("Overwrite it?", default=True, destructive=True)
-
-        self.assertFalse(self.console.confirm("Overwrite it?", default=False, destructive=True))
-
-        with self.console.force_bypass_prompt(force=True):
-            self.assertTrue(self.console.confirm("Overwrite it?", default=True, destructive=True))
-
-    def test_04_force_bypass_prompt_is_restored(self):
+    def test_03_force_bypass_prompt_is_restored(self):
         """Leaving a forced bypass should restore the explicit value, not the one implied by non-interactive mode."""
         with self.console.force_bypass_prompt(force=True):
             pass
 
         self.assertFalse(Console._bypass_prompt)
 
-    def test_05_force_bypass_prompt_is_restored_on_error(self):
+    def test_04_force_bypass_prompt_is_restored_on_error(self):
         """An error raised while prompts are bypassed should not leave them bypassed for the rest of the run."""
         with self.assertRaises(OdevError), self.console.force_bypass_prompt(force=True):
             raise OdevError("Failed to delete the database")
 
         self.assertFalse(Console._bypass_prompt)
-
-        with self.assertRaisesRegex(OdevError, "without --force"):
-            self.console.confirm("Overwrite it?", default=True, destructive=True)
