@@ -17,6 +17,7 @@ from typing import (
     IO,
     ClassVar,
     Literal,
+    NoReturn,
     Union,
     cast,
 )
@@ -53,6 +54,14 @@ SQL_DUMP_RESTRICT_BACKPORTS = [
     Version("16.10"),
     Version("17.6"),
     Version("18.0"),
+]
+SQL_DUMP_ATTVER_ERROR = 'unrecognized parameter "pg_attver"'
+SQL_DUMP_ATTVER_VERSIONS = [
+    Version("14.25"),
+    Version("15.20"),
+    Version("16.16"),
+    Version("17.12"),
+    Version("18.7"),
 ]
 
 NEUTRALIZE_BEFORE_ODOO_VERSION = OdooVersion("15.0")
@@ -779,10 +788,11 @@ class LocalDatabase(PostgresConnectorMixin, Database):
             tracker.stop()
             self.console.clear_line()
 
-            logger.error(
-                "Failed to restore dump, the psql process exited unexpectedly with error:\n"
-                + psql_process.stderr.read().decode()
-            )
+            restore_errors = cast(IO[bytes], psql_process.stderr).read().decode()
+            logger.error(f"Failed to restore dump, the psql process exited unexpectedly with error:\n{restore_errors}")
+
+            if SQL_DUMP_ATTVER_ERROR in restore_errors:
+                self._buffered_sql_attver_unsupported(error)
 
             if fast_mode:
                 dump.seek(0)
@@ -934,6 +944,26 @@ class LocalDatabase(PostgresConnectorMixin, Database):
             logger.info(f"Current PostgreSQL version: {odev_psql_version}")
             logger.info(f"Supported PostgreSQL versions:\n{supported_versions}")
             raise OdevError("Restore aborted")
+
+    def _buffered_sql_attver_unsupported(self, error: BrokenPipeError) -> NoReturn:
+        """Abort the restore of a dump that only a more recent PostgreSQL server can load.
+
+        `pg_attver` is an option PostgreSQL manages itself since the fix for CVE-2026-6460. It ends up in dumps made
+        with a `pg_dump` older than that fix, and is ignored by the servers that include it.
+
+        :param error: The error raised when the restore process exited.
+        :raises OdevError: Always, as the dump cannot be restored.
+        """
+        # The `psql` client can be more recent than the server it connects to, when the latter was not restarted.
+        with self.psql() as psql:
+            result = psql.query("SELECT current_setting('server_version')")
+
+        server_version = result[0][0] if isinstance(result, list) and result else "unknown"
+        supported_versions = string.join_bullet([str(version) for version in SQL_DUMP_ATTVER_VERSIONS[::-1]])
+        logger.error("PostgreSQL option 'pg_attver' is not supported by the local server, update it and restore again")
+        logger.info(f"Current PostgreSQL server version: {server_version}")
+        logger.info(f"Supported PostgreSQL versions, or any later one:\n{supported_versions}")
+        raise OdevError("Restore aborted") from error
 
     def _buffered_sql_restore_command(self, mode: Literal["sql", "dump"], fast_mode: bool = True) -> str:
         """Build the command to restore SQL data from a buffered dump file.
