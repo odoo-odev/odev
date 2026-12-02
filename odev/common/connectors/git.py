@@ -775,23 +775,49 @@ class GitConnector(GithubConnector):
 
             raise ConnectorError("Repository does not exist", self)
 
-    def fetch(self, detached: bool = True):
+    def fetch(self, detached: bool = True, remotes: Sequence[str] | None = None):
         """Fetch changes from the remote in a detached process.
         If detached is `True`, doesn't wait for the fetch to end so pulling right after calling this method
         may result in changes not being downloaded.
         Attention: Do not call right before `pull` as both git processes might enter into conflict.
 
         :param detached: Whether to run the fetch in a detached process.
+        :param remotes: Names of the remotes to fetch from when not detached. Defaults to all remotes;
+            names not configured in this repository are skipped.
         """
         if detached:
             bash.detached(f"cd {self.path} && git fetch")
+            return
+
+        configured = [remote.name for remote in self.repository.remotes]
+
+        if remotes:
+            missing = [remote for remote in remotes if remote not in configured]
+
+            if missing:
+                logger.warning(
+                    f"Skipping remote{'s' if len(missing) > 1 else ''} {', '.join(map(repr, missing))} "
+                    f"not configured in repository {self.name!r}"
+                )
+
+            selected = [remote for remote in remotes if remote in configured]
+
+            if not selected:
+                logger.debug(f"No remote to fetch from in repository {self.name!r}")
+                return
+
+            fetch_args = ["--multiple", *selected]
+            description = f"remote{'s' if len(selected) > 1 else ''} {', '.join(map(repr, selected))}"
         else:
-            self._ensure_host_trusted()
+            fetch_args = ["--all"]
+            description = f"all remotes ({', '.join(map(repr, configured))})"
 
-            with progress.spinner(f"Fetching changes in repository {self.name!r}"):
-                self.repository.git.fetch("--all")
+        self._ensure_host_trusted()
 
-            logger.info(f"Fetched changes in repository {self.name!r}")
+        with progress.spinner(f"Fetching changes from {description} in repository {self.name!r}"):
+            self.repository.git.fetch(*fetch_args)
+
+        logger.info(f"Fetched changes from {description} in repository {self.name!r}")
 
     def _get_clone_options(self, revision: str | None = None) -> list[str]:
         """Get the options to use when cloning the repository, passed through to git.

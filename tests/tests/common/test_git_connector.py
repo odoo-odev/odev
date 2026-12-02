@@ -3,9 +3,9 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from git import Repo
+from git import GitCommandError, Repo
 from github import GithubException, UnknownObjectException
 
 from odev.common.connectors.git import GitConnector, GithubConnector, RepositoryReference
@@ -268,6 +268,59 @@ class TestGitConnectorCreateWorktree(GitRepositoryMixin, OdevTestCase):
 
         with patch.object(Console, "_non_interactive", new=True), self.assertRaises(ConnectorError):
             connector.create_worktree(self.worktree_path("18.0"), "18.0")
+
+
+class TestGitConnectorFetch(GitRepositoryMixin, OdevTestCase):
+    """Fetching waits on all remotes unless told which ones to fetch from."""
+
+    def make_clone(self) -> tuple[GitConnector, Repo]:
+        """Clone a throwaway repository and add a second, unreachable remote to it.
+        :return: The connector and the repository of the clone.
+        """
+        origin = Repo(self.make_repository("acme", "origin", remote=None))
+        origin.git.commit(
+            "--allow-empty", "-m", "Initial commit", env={"GIT_CONFIG_GLOBAL": "/dev/null"} | GIT_IDENTITY
+        )
+        path = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        clone = Repo.clone_from(origin.working_dir, path)
+        clone.create_remote("fork", "/nonexistent/fork/myrepo.git")
+        return GitConnector("acme/myrepo", path), clone
+
+    def test_fetches_all_remotes_by_default(self):
+        connector, _ = self.make_clone()
+
+        with self.assertRaises(GitCommandError) as context:
+            connector.fetch(detached=False)
+
+        self.assertIn("--all", context.exception.command)
+
+    def fetch_with(self, *remotes: str) -> MagicMock:
+        """Fetch from the given remotes in a stand-in repository configuring `origin` and `fork`.
+        :return: The mock standing in for `git fetch`.
+        """
+        repository = SimpleNamespace(remotes=[SimpleNamespace(name="origin"), SimpleNamespace(name="fork")])
+        repository.git = SimpleNamespace(fetch=MagicMock())
+
+        with (
+            patch.object(GitConnector, "repository", repository),
+            patch.object(GitConnector, "_ensure_host_trusted"),
+        ):
+            GitConnector("acme/myrepo").fetch(detached=False, remotes=list(remotes))
+
+        return repository.git.fetch
+
+    def test_fetches_only_the_given_remotes(self):
+        self.fetch_with("origin").assert_called_once_with("--multiple", "origin")
+        self.fetch_with("origin", "fork").assert_called_once_with("--multiple", "origin", "fork")
+
+    def test_skips_remotes_missing_from_the_repository(self):
+        self.fetch_with("origin", "upstream").assert_called_once_with("--multiple", "origin")
+        self.fetch_with("upstream").assert_not_called()
+
+    def test_fetching_the_reachable_remote_succeeds(self):
+        connector, _ = self.make_clone()
+        connector.fetch(detached=False, remotes=["origin"])
 
 
 class TestGithubConnectorRepositories(OdevTestCase):
