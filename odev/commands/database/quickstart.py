@@ -37,6 +37,16 @@ class QuickStartCommand(DatabaseCommand):
         aliases=["-F", "--filestore"],
         description="Include the filestore when downloading a backup of the database.",
     )
+    lang = args.String(
+        aliases=["-l", "--lang"],
+        description="""Set the language of every user to this code (e.g. 'en_gb', 'fr_BE') after the database has been
+        restored or created. Users keep their language if omitted.
+        """,
+    )
+    install_lang = args.Flag(
+        aliases=["--install-lang"],
+        description="If the given language in --lang is not installed then install it without prompting for confirmation.",
+    )
 
     _database_allowed_platforms = []
 
@@ -46,10 +56,29 @@ class QuickStartCommand(DatabaseCommand):
         return False
 
     def run(self):
+        if self.args.install_lang and not self.args.lang:
+            raise self.error("--install-lang requires --lang")
+
         passthrough_args = ["--branch", self.args.branch] if self.args.branch else []
+        language_args = (["--lang", self.args.lang] if self.args.lang else []) + (
+            ["--install-lang"] if self.args.install_lang else []
+        )
 
         if self.args.version:
-            self.odev.run_command("create", "--version", self.args.version, database=self._database)
+            created = self.odev.run_command("create", "--version", self.args.version, database=self._database)
+
+            if created and self.args.lang:
+                language_set = self.odev.run_command(
+                    "language",
+                    self.args.lang,
+                    *(["--install-lang"] if self.args.install_lang else []),
+                    database=self._database,
+                )
+
+                if not language_set:
+                    raise self.error(
+                        f"Database {self._database.name!r} was created but the language of its users could not be set"
+                    )
         else:
             self.odev.run_command("clone", *passthrough_args, database=self._database)
             dumped = self.odev.run_command(
@@ -69,10 +98,13 @@ class QuickStartCommand(DatabaseCommand):
             # neutralization looks for `data/neutralize.sql` scripts in the custom modules found
             # under the addons paths derived from the repository linked to the database.
             self.link_repository(new_database)
-            self.odev.run_command("restore", dump_file.as_posix(), database=new_database)
+            restored = self.odev.run_command("restore", dump_file.as_posix(), *language_args, database=new_database)
 
             # `restore` drops and recreates the database, clearing its entry in the data store.
             self.link_repository(new_database)
+
+            if self.args.lang and not restored:
+                raise self.error(f"Database {new_database.name!r} could not be restored with the requested language")
 
     def link_repository(self, database: LocalDatabase) -> None:
         """Link the repository of the source database to the target local database.
