@@ -1,6 +1,6 @@
 """Set the language of every user of a local database."""
 
-from odev.common import args
+from odev.common import args, progress
 from odev.common.commands import LocalDatabaseCommand
 from odev.common.logging import logging
 
@@ -16,7 +16,9 @@ class LanguageCommand(LocalDatabaseCommand):
     _name = "language"
     _aliases = ["lang"]
 
-    lang = args.String(description="Code of the language to set for all users (e.g. 'en_gb', 'fr_BE').")
+    lang = args.String(
+        description="Code of the language to set for all users, case insensitive (e.g. 'en_gb', 'fr_BE')."
+    )
     install_lang = args.Flag(
         aliases=["--install-lang"],
         description="Install the language with odoo-bin without asking if it is not active in the database",
@@ -32,11 +34,13 @@ class LanguageCommand(LocalDatabaseCommand):
         stopped = self.stop_database()
         languages = self._database.languages()
 
-        if code not in languages:
-            raise self.error(f"Unknown language {code!r} in database {name!r}")
+        code = next((known for known in languages if known.lower() == code.lower()), None)
+
+        if code is None:
+            raise self.error(f"Unknown language {self.args.lang!r} in database {name!r}")
 
         if not languages[code]:
-            self.install_language()
+            self.install_language(code)
 
         self._database.set_users_language(code)
         logger.info(f"Set language {code!r} for all users of database {name!r}")
@@ -67,10 +71,12 @@ class LanguageCommand(LocalDatabaseCommand):
 
         return True
 
-    def install_language(self):
-        """Install the requested language with odoo-bin after asking the user unless `--install-lang` is set."""
+    def install_language(self, code: str):
+        """Install a language with odoo-bin after asking the user unless `--install-lang` is set.
+
+        :param code: Code of the language to install, as stored in the database (e.g. 'en_GB').
+        """
         name = self._database.name
-        code = self.args.lang
 
         logger.warning(f"Language {code!r} is not active in database {name!r}")
 
@@ -80,11 +86,11 @@ class LanguageCommand(LocalDatabaseCommand):
             raise self.error(f"Language {code!r} is not installed, users were not changed")
 
         process = self._database.process
-
         if process is None:
             raise self.error(f"Failed to install language {code!r} in database {name!r}")
 
-        result = process.run(args=[f"--load-language={code}", "--stop-after-init"])
+        with progress.spinner(f"Installing language {code!r} in database {name!r}"):
+            result = process.run(args=[f"--load-language={code}", "--stop-after-init"], stream=False)
 
         if result is None or result.returncode:
             raise self.error(f"Failed to install language {code!r} in database {name!r}")

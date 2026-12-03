@@ -3,7 +3,6 @@ from subprocess import CompletedProcess
 from unittest.mock import MagicMock
 
 from odev.commands.database.language import LanguageCommand
-from odev.commands.database.restore import RestoreCommand
 from odev.common.databases import LocalDatabase
 from odev.common.errors import CommandError
 
@@ -71,5 +70,3 @@ class TestLanguageCommand(OdevTestCase):
         command._database.process.run.assert_called_once_with(args=["--load-language=fr_BE", "--stop-after-init"])
         confirm.assert_not_called()
         command._database.set_users_language.assert_called_once_with("fr_BE")
-
-
