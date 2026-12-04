@@ -799,6 +799,9 @@ class GitConnector(GithubConnector):
         """
         options = ["--recurse-submodules"]
 
+        if self.config.repositories.blobless:
+            options.append("--filter=blob:none")
+
         if revision is not None:
             options.extend(["--branch", revision])
 

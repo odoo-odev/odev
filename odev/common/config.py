@@ -248,6 +248,25 @@ class RepositoriesSection(Section):
 
         self.set("interval", str(value))
 
+    @property
+    def blobless(self) -> bool:
+        """Whether to clone repositories without the contents of past revisions (`git clone --filter=blob:none`).
+        Clones are much faster and smaller, file contents of older commits are downloaded on demand
+        when git needs them (`log -p`, `blame`, checking out another branch).
+        Only applies to new clones, defaults to false.
+        """
+        return cast(str, self.get("blobless", "false")).strip().lower() == "true"
+
+    @blobless.setter
+    def blobless(self, value: bool | str):
+        if isinstance(value, str):
+            if value.lower() not in ("true", "false"):
+                raise ValueError(f"'repositories.blobless' must be 'true' or 'false', got {value!r}")
+
+            value = value.lower() == "true"
+
+        self.set("blobless", "true" if value else "false")
+
     def next_pull_date(self, version: str) -> datetime:
         """Get the next scheduled pull date for the given version."""
         pull_date = self.get_date(version)
