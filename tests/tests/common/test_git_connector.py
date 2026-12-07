@@ -180,6 +180,30 @@ class TestGitConnectorHost(GitRepositoryMixin, OdevTestCase):
         self.assertEqual(GitConnector("acme/myrepo", path).remote_url, "https://github.com/acme/myrepo.git")
 
 
+class TestGitConnectorCloneOptions(OdevTestCase):
+    """Blobless clones are opt-in through `repositories.blobless`."""
+
+    def test_full_clone_by_default(self):
+        self.odev.config.repositories.delete("blobless")
+        options = GitConnector("acme/myrepo")._get_clone_options("main")
+        self.assertNotIn("--filter=blob:none", options)
+        self.assertEqual(options, ["--recurse-submodules", "--branch", "main"])
+
+    def test_blobless_clone_when_enabled(self):
+        self.odev.config.repositories.blobless = True
+        self.assertIn("--filter=blob:none", GitConnector("acme/myrepo")._get_clone_options())
+
+    def test_blobless_value_set_through_the_config_command(self):
+        for value, expected in (("True", True), ("true", True), ("false", False), ("no", False)):
+            with self.subTest(value=value):
+                self.odev.config.repositories.set("blobless", value)
+                self.assertEqual(self.odev.config.repositories.blobless, expected)
+
+    def test_blobless_setter_rejects_other_values(self):
+        with self.assertRaises(ValueError):
+            self.odev.config.repositories.blobless = "maybe"
+
+
 class TestGitConnectorDefaultBranch(GitRepositoryMixin, OdevTestCase):
     """The default branch is asked of git, so it resolves on any host and without an API token."""
 
