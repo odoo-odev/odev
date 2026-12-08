@@ -56,6 +56,11 @@ class TestGitCommands(OdevCommandTestCase):
         self.assertEqual(titled, ["17.0"])
         self.assertEqual(printed, [""])
 
+    def test_06_pull_passes_remotes_to_fetch(self):
+        with self.patch(GitConnector, "fetch", return_value=None) as fetch:
+            self.dispatch_command("pull", "--remote", "origin,upstream", "--worktree", "missing")
+        self.assertEqual(fetch.call_args.kwargs, {"detached": False, "remotes": ["origin", "upstream"]})
+
 
 class TestScriptCommands(OdevTestCase):
     def test_01_assets_script_run_after(self):
