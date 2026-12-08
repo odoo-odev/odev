@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Generator, Mapping, MutableMapping
+from collections.abc import Generator, Mapping, MutableMapping, Sequence
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
@@ -636,6 +636,29 @@ class LocalDatabase(PostgresConnectorMixin, Database):
 
         return scripts
 
+    @ensure_connected
+    def languages(self) -> dict[str, bool]:
+        """Return every language known to the database.
+
+        The result is never cached as it changes once odoo-bin installes a language.
+
+        :return: The codes of the languages in the database with their active status.
+        :rtype: dict[str, bool]
+        """
+        with self.connector.nocache():
+            result = self.query("SELECT code, active FROM res_lang ORDER BY code")
+
+        return {code: bool(active) for code, active in result or []}
+
+    @ensure_connected
+    def set_users_language(self, code: str) -> None:
+        """Set the language of every user of the database. The code is not checked against the languages
+        known to the database.
+
+        :param code: Code of the language to set, as in Odoo (e.g. 'en_GB', 'fr_BE').
+        """
+        self.query("UPDATE res_partner SET lang = %s WHERE id IN (SELECT partner_id FROM res_users)", [code])
+
     def dump(self, filestore: bool = False, path: Path | None = None) -> Path:
         if path is None:
             path = self.odev.dumps_path
@@ -1101,9 +1124,13 @@ class LocalDatabase(PostgresConnectorMixin, Database):
         return cast(PostgresConnector, self.connector).create_table(table, columns)
 
     @ensure_connected
-    def query(self, query: str):
-        """Execute a query on the database."""
-        return cast(PostgresConnector, self.connector).query(query)
+    def query(self, query: str, params: Sequence | None = None):
+        """Execute a query on the database.
+
+        :param query: The query to execute.
+        :param params: Values bound to the `%s` placeholders of the query.
+        """
+        return cast(PostgresConnector, self.connector).query(query, params)
 
     def _info_git(self) -> DatabaseInfoSection:
         return super()._info_git() | {

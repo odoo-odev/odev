@@ -240,3 +240,52 @@ class TestRestoreErrors(OdevTestCase):
         """Any other error should still be retried in degraded mode."""
         popen, _ = self.restore('ERROR:  unrecognized parameter "something_else"\n', "dump")
         self.assertEqual(popen.call_count, 2)
+
+
+class TestLocalDatabaseLanguages(OdevTestCase):
+    """Reading the languages of a database and setting the language of its users."""
+
+    def setUp(self):
+        super().setUp()
+        self.database = LocalDatabase(f"{self.run_name}-languages")
+        self.database.create()
+        self.database.query("CREATE TABLE res_lang (code VARCHAR, active BOOLEAN)")
+        self.database.query("CREATE TABLE res_partner (id INTEGER PRIMARY KEY, lang VARCHAR)")
+        self.database.query("CREATE TABLE res_users (id INTEGER PRIMARY KEY, partner_id INTEGER, active BOOLEAN)")
+        self.database.query("INSERT INTO res_lang (code, active) VALUES ('en_US', true), ('fr_BE', false)")
+        self.database.query("INSERT INTO res_partner (id, lang) VALUES (1, 'en_US'), (2, 'en_US'), (3, 'en_US')")
+        self.database.query("INSERT INTO res_users (id, partner_id, active) VALUES (1, 1, true), (2, 2, false)")
+
+    def tearDown(self):
+        if getattr(self, "database", None) is not None:
+            self.database.drop()
+            self.database = None
+        super().tearDown()
+
+    def partner_languages(self) -> dict[int, str]:
+        """Return the language of every partner, read without the query cache."""
+        with self.database.connector.nocache():
+            result = self.database.query("SELECT id, lang FROM res_partner ORDER BY id")
+        return dict(result)
+
+    def test_01_languages_maps_codes_to_active(self):
+        """Every language of the database should be returned with its active state."""
+        self.assertEqual(self.database.languages(), {"en_US": True, "fr_BE": False})
+
+    def test_02_languages_is_not_cached(self):
+        """A language activated after a first read should be seen as active on the next read."""
+        self.database.languages()
+        self.database.query("UPDATE res_lang SET active = true WHERE code = 'fr_BE'")
+        self.assertTrue(self.database.languages()["fr_BE"])
+
+    def test_03_set_users_language_updates_every_user(self):
+        """The partners of active and archived users should get the new language."""
+        self.database.set_users_language("fr_BE")
+        languages = self.partner_languages()
+        self.assertEqual(languages[1], "fr_BE")
+        self.assertEqual(languages[2], "fr_BE")
+
+    def test_04_set_users_language_leaves_other_partners(self):
+        """Partners not linked to a user should keep their language."""
+        self.database.set_users_language("fr_BE")
+        self.assertEqual(self.partner_languages()[3], "en_US")
