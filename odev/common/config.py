@@ -1,10 +1,12 @@
+import fcntl
 import glob
 import inspect
 import os
 import sys
 import tempfile
-from collections.abc import Iterable
-from configparser import ConfigParser
+from collections.abc import Generator, Iterable
+from configparser import ConfigParser, RawConfigParser
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import (
@@ -374,6 +376,9 @@ class Config:
         to save configuration to.
         """
 
+        self._saved: dict[str, dict[str, str]] = {}
+        """Values of the file when it was last read, to tell the options changed since by this process."""
+
         self.__init_sections()
         self.load()
         self.fill_defaults()
@@ -418,12 +423,13 @@ class Config:
 
     def load(self):
         """Load the content of the config file, creating it if need be."""
-        read_files = self.parser.read(self.path)
-
-        if not read_files:
+        if not self.path.exists():
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             self.path.touch(mode=0o600, exist_ok=True)
-            self.load()
+
+        content = self.path.read_text()
+        self.parser.read_string(content, source=str(self.path))
+        self._saved = self.__values(self.__parse(content))
 
     def fill_defaults(self):
         """Fill the config file with default values."""
@@ -455,23 +461,86 @@ class Config:
         self.load()
 
     def save(self):
-        """Save the configuration file in its current state."""
-        # Writing in place truncates the file first: another odev process reading it meanwhile would see it
-        # empty and write the defaults back over every value. Replacing it atomically shows either version.
-        with tempfile.NamedTemporaryFile("w", dir=self.path.parent, prefix=f".{self.path.name}.", delete=False) as file:
-            temporary_path = Path(file.name)
+        """Save the options changed by this process, keeping what other odev processes saved in the meantime."""
+        # Some processes last for hours (`odev ai`, `odev run`): writing back all they read when they started
+        # would undo every change made since, like the date an Odoo version was last pulled.
+        with self.__lock():
+            merged = self.__merge_changes()
 
-            try:
-                os.chmod(file.fileno(), 0o600)
-                self.parser.write(file)
-                file.flush()
-                os.fsync(file.fileno())
-            except BaseException:
-                temporary_path.unlink(missing_ok=True)
-                raise
+            # Writing in place truncates the file first: another odev process reading it meanwhile would see it
+            # empty and write the defaults back over every value. Replacing it atomically shows either version.
+            with tempfile.NamedTemporaryFile(
+                "w", dir=self.path.parent, prefix=f".{self.path.name}.", delete=False
+            ) as file:
+                temporary_path = Path(file.name)
 
-        os.replace(temporary_path, self.path)
+                try:
+                    os.chmod(file.fileno(), 0o600)
+                    merged.write(file)
+                    file.flush()
+                    os.fsync(file.fileno())
+                except BaseException:
+                    temporary_path.unlink(missing_ok=True)
+                    raise
+
+            os.replace(temporary_path, self.path)
+
+        # Emptied first, as reading a file does not forget the options another process removed from it.
+        self.parser.clear()
         self.reload()
+
+    @contextmanager
+    def __lock(self) -> Generator[None, None, None]:
+        """Keep other odev processes from saving between the moment the file is read and replaced."""
+        # The directory is locked, not the file: the latter is replaced by another one on each save.
+        descriptor = os.open(self.path.parent, os.O_RDONLY)
+
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
+
+    def __merge_changes(self) -> RawConfigParser:
+        """Apply the changes made by this process since it last read the file to its current content."""
+        merged = self.__parse(self.path.read_text() if self.path.exists() else "")
+        current = self.__values(self.parser)
+        # An empty file is one that got lost, not one from which every option was removed: write all we know.
+        saved = self._saved if merged.sections() else {}
+
+        for section, options in current.items():
+            if section not in saved and not merged.has_section(section):
+                merged.add_section(section)
+
+            for option, value in options.items():
+                if saved.get(section, {}).get(option) != value:
+                    if not merged.has_section(section):
+                        merged.add_section(section)
+
+                    merged.set(section, option, value)
+
+        for section, options in saved.items():
+            if section not in current:
+                merged.remove_section(section)
+                continue
+
+            for option in options.keys() - current[section].keys():
+                if merged.has_section(section):
+                    merged.remove_option(section, option)
+
+        return merged
+
+    @staticmethod
+    def __parse(content: str) -> RawConfigParser:
+        """Parse the content of a config file apart from the options held by this process."""
+        parser = RawConfigParser()
+        parser.read_string(content)
+        return parser
+
+    @staticmethod
+    def __values(parser: RawConfigParser) -> dict[str, dict[str, str]]:
+        """List the options of a parser by section, as written in the file."""
+        return {section: dict(parser.items(section, raw=True)) for section in parser.sections()}
 
     def check_attribute(self, section: str, option: str | None = None):
         """Ensure the given section and option exists."""
