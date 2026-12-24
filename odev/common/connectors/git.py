@@ -793,6 +793,41 @@ class GitConnector(GithubConnector):
 
             logger.info(f"Fetched changes in repository {self.name!r}")
 
+    def fetch_worktrees_branches(self, worktrees: Sequence[GitWorktree]) -> None:
+        """Fetch only the remote branches tracked by the given worktrees, and wait for the fetch to end.
+
+        :param worktrees: The worktrees of this repository to fetch the changes of. Those tracking no remote branch
+            are skipped, having nothing to compare to.
+        """
+        branches: dict[str, set[str]] = {}
+
+        for worktree in worktrees:
+            if worktree.detached:
+                continue
+
+            tracked = worktree.repository.active_branch.tracking_branch()
+
+            if tracked is not None:
+                branches.setdefault(tracked.remote_name, set()).add(tracked.remote_head)
+
+        if not branches:
+            return
+
+        self._ensure_host_trusted()
+
+        with progress.spinner(f"Fetching changes in repository {self.name!r}"):
+            for remote, names in branches.items():
+                try:
+                    self.repository.git.fetch(remote, *sorted(names))
+                except GitCommandError as error:
+                    if "couldn't find remote ref" not in str(error):
+                        raise
+
+                    # One of the branches was deleted from the remote, which must not hold back the other ones
+                    self.repository.git.fetch(remote)
+
+        logger.info(f"Fetched changes in repository {self.name!r}")
+
     def _get_clone_options(self, revision: str | None = None) -> list[str]:
         """Get the options to use when cloning the repository, passed through to git.
         :param revision: The revision to checkout when cloning the repository.
