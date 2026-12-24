@@ -30,7 +30,7 @@ TELEMETRY_ENDPOINT = "https://odev-telemetry.odoo.com"
 # Yes, this is unsafe, we know.
 # Anyway, the endpoint is public and the key is not sensitive. Worst case? Someone sends fake telemetry data.
 # This is not ideal but it will already prevent most automated bots from sending fake data.
-TELEMETRY_KEY = "xEGGxJLlTuRfGO8f5STWpehXKGRB8RbVpo3DgWYA7nJquh16I5Q59SU+ucyhcZoy"
+TELEMETRY_KEY = "xEGGxJLlTuRfGO8f5STWpehXKGRB8RbVpo3DgWYA7nJquh16I5Q59SU+ucyhcZoy"  # gitleaks:allow
 
 REQUEST_TIMEOUT = 1
 """Timeout in seconds for a single request to the telemetry endpoint."""

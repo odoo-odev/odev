@@ -1,10 +1,14 @@
 from argparse import Namespace
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 from unittest.mock import MagicMock, PropertyMock
 
 from odev.commands.database.delete import DeleteCommand
 from odev.common.databases import LocalDatabase
+from odev.common.databases.local import SQL_DUMP_ATTVER_VERSIONS
+from odev.common.errors import OdevError
 from odev.common.store.tables.databases import DatabaseInfo
 from odev.common.version import OdooVersion
 
@@ -169,3 +173,70 @@ class TestLocalDatabaseCost(OdevTestCase):
             command.delete_one(database)
 
         self.assertEqual(steps, ["venv", "filestore", "configuration", "drop", "remove_venv"])
+
+
+class TestRestoreErrors(OdevTestCase):
+    """A restore that fails should be retried only when that could help."""
+
+    LOCAL_MODULE = "odev.common.databases.local"
+
+    def setUp(self):
+        super().setUp()
+        self.database = LocalDatabase("test-restore")
+
+    def failed_process(self, error: str) -> MagicMock:
+        """Build a restore process that exited before reading the dump.
+
+        :param error: What the process wrote before exiting.
+        :return: The process.
+        """
+        process = MagicMock()
+        process.stdin.write.side_effect = BrokenPipeError
+        process.stderr.read.return_value = error.encode()
+        process.stdout.readline.return_value = b""
+
+        return process
+
+    def restore(self, error: str, mode: Literal["sql", "dump"]) -> tuple[MagicMock, MagicMock]:
+        """Restore a dump with processes that all fail with the same error.
+
+        :param error: What the processes write before exiting.
+        :param mode: The restore mode, either `sql` or `dump`.
+        :return: The patched process class and logger.
+        """
+        dump = BytesIO(b"-- Dumped from database version 16.16\nSELECT 1;\n")
+
+        with (
+            self.patch(
+                f"{self.LOCAL_MODULE}", "Popen", side_effect=lambda *_, **__: self.failed_process(error)
+            ) as popen,
+            self.patch(f"{self.LOCAL_MODULE}", "logger") as logger,
+            self.patch(f"{self.LOCAL_MODULE}.os", "dup2"),
+            self.patch(LocalDatabase, "unaccent"),
+            self.assertRaisesRegex(OdevError, "Restore aborted"),
+        ):
+            self.database._restore_buffered_sql(MagicMock(), dump, len(dump.getvalue()), mode)
+
+        return popen, logger
+
+    def test_01_attver_error_is_not_retried(self):
+        """A dump the local server is too old for should point to the versions able to restore it."""
+        prefixes: dict[Literal["sql", "dump"], str] = {
+            "sql": "",
+            "dump": "pg_restore: error: could not execute query: ",
+        }
+
+        for mode, prefix in prefixes.items():
+            with self.subTest(mode=mode):
+                popen, logger = self.restore(f'{prefix}ERROR:  unrecognized parameter "pg_attver"\n', mode)
+                messages = "\n".join(call.args[0] for call in logger.info.call_args_list)
+
+                popen.assert_called_once()
+
+                for version in SQL_DUMP_ATTVER_VERSIONS:
+                    self.assertIn(str(version), messages)
+
+    def test_02_other_errors_are_retried(self):
+        """Any other error should still be retried in degraded mode."""
+        popen, _ = self.restore('ERROR:  unrecognized parameter "something_else"\n', "dump")
+        self.assertEqual(popen.call_count, 2)
