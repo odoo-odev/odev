@@ -85,7 +85,7 @@ class Command(OdevFrameworkMixin, ABC, metaclass=OrderedClassAttributes):
     non_interactive = args.Flag(
         aliases=["--non-interactive"],
         description="""Never wait for user input, for use by scripts and agents: skip updates and database pruning,
-        answer prompts with their default and fail on prompts without one or discarding data unless --force is set.
+        answer prompts with their default and fail on prompts without one.
         Can also be enabled by setting the ODEV_NON_INTERACTIVE environment variable.
         """,
     )

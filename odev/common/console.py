@@ -688,19 +688,14 @@ class Console(RichConsole):
             mandatory_message="A value is required",
         )
 
-    def confirm(self, message: str, default: bool = False, destructive: bool = False) -> bool:
+    def confirm(self, message: str, default: bool = False) -> bool:
         """Prompt for a confirmation.
 
         :param message: Question to ask the user
         :param default: Set the default text value of the prompt
-        :param destructive: Whether confirming discards existing data; in non-interactive mode, a destructive
-            default answer is only assumed when prompts were explicitly bypassed with `--force`
         :return: True if the user confirmed, False otherwise
         :rtype: bool
         """
-        if destructive and default and self.non_interactive and not Console._bypass_prompt:
-            raise OdevError(f"Cannot answer {message!r} in non-interactive mode without --force: it discards data")
-
         return self.__prompt_factory(
             "confirm",
             message=message,
