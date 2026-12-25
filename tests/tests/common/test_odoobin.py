@@ -197,3 +197,21 @@ class TestUpdateWorktrees(OdevTestCase):
         process.clone_repositories.assert_called_once_with()
         process.outdated_odoo_worktrees.assert_not_called()
         process.odev.config.repositories.set_date.assert_not_called()
+
+    def test_only_missing_worktrees_are_created(self):
+        """A worktree missing in a repository should not replace the existing ones of the others."""
+        existing, missing = MagicMock(), MagicMock(path=Path("/repositories/odoo/enterprise"))
+        existing.worktrees.return_value = [SimpleNamespace(name="17.0")]
+        missing.worktrees.return_value = [SimpleNamespace(name="master")]
+        process = MagicMock(
+            odoo_repositories=[existing, missing],
+            odoo_worktrees=existing.worktrees.return_value,
+            worktree="17.0",
+            version="17.0",
+        )
+        process.console.non_interactive = True
+
+        OdoobinProcess.update_worktrees(process)
+
+        existing.create_worktree.assert_not_called()
+        missing.create_worktree.assert_called_once_with("17.0/enterprise", "17.0")

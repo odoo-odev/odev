@@ -829,7 +829,7 @@ class OdoobinProcess(OdevFrameworkMixin):
         for repository in self.odoo_repositories:
             repository.prune_worktrees()
 
-            if len(list(self.odoo_repositories)) != len(list(self.odoo_worktrees)):
+            if not any(worktree.name == self.worktree for worktree in repository.worktrees()):
                 repository.create_worktree(f"{self.worktree}/{repository.path.name}", str(self.version or "master"))
 
         # Leave the pull for the next interactive run, without recording a date that would postpone it

@@ -1095,12 +1095,20 @@ class GitConnector(GithubConnector):
         :param path: Path to the worktree.
         :param revision: Revision to create the worktree from (branch or commit SHA). Defaults to the main branch
         of the repository.
+        :raises ConnectorError: If the path is a symbolic link or a repository of its own, which are never replaced.
         """
         self._check_repository()
+        target = self.worktrees_path / path
         path = self._resolve_worktree_path(path)
         revision = (revision or self.default_branch or self.branch).replace("origin/", "")
 
         if path.exists():
+            # The path has its symbolic links resolved: removing it would delete what they point to
+            if target.is_symlink() or target.parent.is_symlink() or (path / ".git").is_dir():
+                raise ConnectorError(
+                    f"Refusing to replace {target!s}: it is a symbolic link or a repository, not a worktree", self
+                )
+
             logger.debug(f"Old worktree {path!s} for repository {self.name!r} exists, removing it")
 
             try:

@@ -293,6 +293,62 @@ class TestGitConnectorCreateWorktree(GitRepositoryMixin, OdevTestCase):
         with patch.object(Console, "_non_interactive", new=True), self.assertRaises(ConnectorError):
             connector.create_worktree(self.worktree_path("18.0"), "18.0")
 
+    def test_existing_worktree_is_replaced(self):
+        connector = GitConnector("acme/myrepo", self.make_offline_clone())
+        path = self.worktree_path("17.0")
+
+        with patch.object(Console, "_non_interactive", new=True):
+            connector.create_worktree(path, "17.0")
+            (path / "leftover").touch()
+            connector.create_worktree(path, "17.0")
+
+        self.assertEqual(Repo(path).active_branch.name, "17.0")
+        self.assertFalse((path / "leftover").exists())
+
+    def assert_not_replaced(self, connector: GitConnector, name: str, kept: Path):
+        """Check that creating a worktree is refused and leaves the existing files alone.
+        :param connector: The connector to create the worktree with.
+        :param name: The name of the worktree, relative to the worktrees directory.
+        :param kept: The directory that must not be deleted.
+        """
+        with (
+            patch.object(Console, "_non_interactive", new=True),
+            self.assertRaisesRegex(ConnectorError, "Refusing to replace"),
+        ):
+            connector.create_worktree(name, "17.0")
+
+        self.assertTrue((kept / ".git").exists())
+
+    def test_symlink_to_the_repository_is_not_followed(self):
+        clone = self.make_offline_clone()
+        path = self.worktree_path("master")
+        path.parent.mkdir()
+        path.symlink_to(clone)
+
+        with self.patch_property(GitConnector, "worktrees_path", path.parent.parent):
+            self.assert_not_replaced(GitConnector("acme/myrepo", clone), "master/myrepo", clone)
+
+    def test_symlink_to_another_worktree_is_not_followed(self):
+        connector = GitConnector("acme/myrepo", self.make_offline_clone())
+        path = self.worktree_path("17.0")
+
+        with patch.object(Console, "_non_interactive", new=True):
+            connector.create_worktree(path, "17.0")
+
+        root = path.parent.parent
+        (root / "alias").symlink_to(path.parent)
+
+        with self.patch_property(GitConnector, "worktrees_path", root):
+            self.assert_not_replaced(connector, "alias/myrepo", path)
+
+    def test_repository_is_not_replaced(self):
+        clone = self.make_offline_clone()
+        path = self.worktree_path("standalone")
+        Repo.init(path)
+
+        with self.patch_property(GitConnector, "worktrees_path", path.parent.parent):
+            self.assert_not_replaced(GitConnector("acme/myrepo", clone), "standalone/myrepo", path)
+
 
 class TestGithubConnectorRepositories(OdevTestCase):
     def __connector(self, get_repo) -> GithubConnector:
