@@ -73,7 +73,18 @@ class FetchCommand(GitCommand):
                 repository.prune_worktrees()
             except Exception as e:  # noqa: BLE001
                 logger.debug(f"Failed to prune worktrees for {repository.name!r}: {e}")
-            repository.fetch(detached=False)
+
+            if self.args.worktree or self.args.version:
+                # Fetching every branch of the Odoo repositories takes minutes, only to look at one of them
+                repository.fetch_worktrees_branches(
+                    [
+                        worktree
+                        for worktree in self.worktrees
+                        if worktree.connector.name == repository.name and self.args.worktree in (None, worktree.name)
+                    ]
+                )
+            else:
+                repository.fetch(detached=False)
 
         for name, worktrees in self.grouped_worktrees.items():
             if self.args.worktree and self.args.worktree != name:

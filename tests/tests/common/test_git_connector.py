@@ -294,6 +294,62 @@ class TestGitConnectorCreateWorktree(GitRepositoryMixin, OdevTestCase):
             connector.create_worktree(self.worktree_path("18.0"), "18.0")
 
 
+class TestGitConnectorFetchWorktreesBranches(GitRepositoryMixin, OdevTestCase):
+    """Fetching for some worktrees downloads the branches they track, and no other."""
+
+    def setUp(self):
+        super().setUp()
+        self.origin = Repo(self.make_repository("acme", "origin", remote=None))
+        self.commit()
+        self.origin.git.branch("18.0")
+        self.origin.git.branch("19.0")
+        path = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        self.clone = Repo.clone_from(self.origin.working_dir, path / "clone")
+        self.connector = GitConnector("acme/myrepo", path / "clone")
+
+        for version in ("18.0", "19.0"):
+            self.clone.git.worktree(
+                "add", "--track", "-b", version, str(path / version / "myrepo"), f"origin/{version}"
+            )
+
+    def commit(self):
+        """Add a commit to the current branch of the remote."""
+        self.origin.git.commit("--allow-empty", "-m", "Commit", env={"GIT_CONFIG_GLOBAL": "/dev/null"} | GIT_IDENTITY)
+
+    def worktree(self, version: str):
+        """Find a worktree of the clone by the branch it is on."""
+        return next(worktree for worktree in self.connector.worktrees() if worktree.branch == version)
+
+    def advance(self, *versions: str):
+        """Add a commit to branches of the remote."""
+        for version in versions:
+            self.origin.git.checkout(version)
+            self.commit()
+
+    def test_fetches_only_the_branches_of_the_worktrees(self):
+        self.advance("18.0", "19.0")
+        self.connector.fetch_worktrees_branches([self.worktree("19.0")])
+
+        self.assertEqual(self.worktree("19.0").pending_changes(), (1, 0))
+        self.assertEqual(self.worktree("18.0").pending_changes(), (0, 0))
+
+    def test_deleted_branch_does_not_hold_back_the_others(self):
+        self.advance("19.0")
+        self.origin.git.branch("-D", "18.0")
+        self.connector.fetch_worktrees_branches([self.worktree("18.0"), self.worktree("19.0")])
+
+        self.assertEqual(self.worktree("19.0").pending_changes(), (1, 0))
+
+    def test_worktree_without_remote_branch_is_skipped(self):
+        self.worktree("19.0").repository.git.branch("--unset-upstream")
+
+        with patch.object(GitConnector, "_ensure_host_trusted") as ensure_host_trusted:
+            self.connector.fetch_worktrees_branches([self.worktree("19.0")])
+
+        ensure_host_trusted.assert_not_called()
+
+
 class TestGithubConnectorRepositories(OdevTestCase):
     def __connector(self, get_repo) -> GithubConnector:
         """Build a connector already connected to a stand-in of the Github API."""

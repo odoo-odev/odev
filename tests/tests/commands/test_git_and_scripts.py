@@ -56,6 +56,33 @@ class TestGitCommands(OdevCommandTestCase):
         self.assertEqual(titled, ["17.0"])
         self.assertEqual(printed, [""])
 
+    def test_06_fetch_is_limited_to_the_requested_worktrees(self):
+        """Fetching every branch for the sake of one version takes minutes on the Odoo repositories."""
+        repository = MagicMock()
+        repository.name = "odoo/odoo"
+        worktrees = [MagicMock(), MagicMock()]
+
+        for worktree, name in zip(worktrees, ("18.0", "19.0"), strict=True):
+            worktree.name = name
+            worktree.connector.name = "odoo/odoo"
+            worktree.pending_changes.return_value = (0, 0)
+
+        repository.worktrees.return_value = worktrees
+
+        for option in ("--version", "--worktree"):
+            repository.reset_mock()
+
+            with self.patch_property(self.odev.commands["pull"], "repositories", [repository]):
+                self.dispatch_command("pull", option, "19.0")
+
+            repository.fetch_worktrees_branches.assert_called_once_with([worktrees[1]])
+            repository.fetch.assert_not_called()
+
+        with self.patch_property(self.odev.commands["fetch"], "repositories", [repository]):
+            self.dispatch_command("fetch")
+
+        repository.fetch.assert_called_once_with(detached=False)
+
 
 class TestScriptCommands(OdevTestCase):
     def test_01_assets_script_run_after(self):
