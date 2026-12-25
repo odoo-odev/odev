@@ -24,6 +24,12 @@ tests/plugins/*
 # --- Symlink to the installed plugins, created by install-dev.sh for IDE import resolution
 odev/plugins
 
+# --- Data odev keeps in its home folder, which is this clone on installs made in `~/odev`
+/browsers/
+/playground/
+/virtualenvs/
+/worktrees/
+
 # --- Temporary and testing files
 _*/
 tmp/
