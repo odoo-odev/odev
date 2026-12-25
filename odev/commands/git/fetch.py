@@ -21,6 +21,13 @@ class FetchCommand(GitCommand):
         description="Name of a specific worktree to fetch changes for.",
         nargs="?",
     )
+    remotes = args.List(
+        aliases=["-r", "--remote"],
+        default=[],
+        description="""Names of the git remotes to fetch changes from, separated by commas.
+        Fetches from all remotes configured in each repository if omitted.
+        """,
+    )
 
     def run(self):
         changes_by_worktree = self.grouped_changes()
@@ -73,7 +80,7 @@ class FetchCommand(GitCommand):
                 repository.prune_worktrees()
             except Exception as e:  # noqa: BLE001
                 logger.debug(f"Failed to prune worktrees for {repository.name!r}: {e}")
-            repository.fetch(detached=False)
+            repository.fetch(detached=False, remotes=self.args.remotes)
 
         for name, worktrees in self.grouped_worktrees.items():
             if self.args.worktree and self.args.worktree != name:
