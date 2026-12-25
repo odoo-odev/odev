@@ -12,6 +12,8 @@ import tty
 from collections.abc import Generator
 from subprocess import (
     DEVNULL,
+    PIPE,
+    STDOUT,
     CalledProcessError,
     CompletedProcess,
     Popen,
@@ -171,15 +173,43 @@ def detached(command: str) -> Popen[bytes]:
 def _stream_no_tty(
     command: str, env: dict[str, str] | None = None, input_data: str | bytes | None = None
 ) -> Generator[str, None, None]:
-    """Execute a command in non-interactive mode and yield its output."""
+    """Execute a command in non-interactive mode and yield its output line by line.
+
+    What the process writes to its standard error is yielded along with its standard output, as a terminal
+    would have shown both: Odoo logs to the former, and an agent running odev from its shell has no
+    terminal to read them from. Lines are yielded as they are written, and those written before a failure
+    are not lost to it.
+    """
     logger.warning("STDIN is not a TTY, running command in non-interactive mode")
-    exec_process = execute(command, env=env, input_data=input_data)
 
-    if not exec_process:
-        yield ""
-        return
+    if isinstance(input_data, str):
+        input_data = input_data.encode()
 
-    yield from exec_process.stdout.decode().splitlines()
+    process = Popen(  # noqa: S602 - intentional use of shell=True
+        command,
+        stdin=PIPE if input_data else DEVNULL,
+        stdout=PIPE,
+        stderr=STDOUT,
+        shell=True,
+        env=env,
+    )
+
+    try:
+        if input_data:
+            try:
+                process.stdin.write(input_data)  # type: ignore[union-attr]
+                process.stdin.close()  # type: ignore[union-attr]
+            except BrokenPipeError:
+                pass
+
+        for line in process.stdout:  # type: ignore[union-attr]
+            yield _decode_line(line.rstrip(b"\n"))
+    finally:
+        process.stdout.close()  # type: ignore[union-attr]
+
+    # Raised once the output was consumed, not while cleaning up, as for a stream with a terminal.
+    if process.wait():
+        raise CalledProcessError(process.returncode, command)
 
 
 def _set_raw_input(terminal: int) -> None:
