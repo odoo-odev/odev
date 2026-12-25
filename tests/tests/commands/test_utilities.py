@@ -206,12 +206,33 @@ class TestCommandUtilities(OdevCommandTestCase):
         with (
             self.patch_property(type(self.odev), "version", "3.0.0"),
             self.patch(self.odev, "upgrade", side_effect=upgrade),
+            self.patch(PythonEnv, "upgrade_pip", return_value=True),
         ):
             stdout, _ = self.dispatch_command("update")
 
         self.assertEqual(self.odev.config.update.version, __version__)
         self.assertIn("Current version: 3.0.0", stdout)
         self.assertIn(f"Updated to {__version__}!", stdout)
+        self.assertIn("Pip is up to date in all virtual environments", stdout)
+
+    def test_update_02_pip_upgrade_failure(self):
+        """A virtual environment where pip cannot be upgraded is reported without failing the update."""
+        broken_venv = self.odev.venvs_path / "broken-venv"
+        broken_venv.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(shutil.rmtree, broken_venv, ignore_errors=True)
+
+        def upgrade_pip(venv: PythonEnv) -> bool:
+            return venv.name != "broken-venv"
+
+        with (
+            self.patch(self.odev, "update", return_value=False),
+            patch.object(PythonEnv, "upgrade_pip", autospec=True, side_effect=upgrade_pip),
+        ):
+            stdout, stderr = self.dispatch_command("update")
+
+        self.assertIn("Odev is up to date", stdout)
+        self.assertIn("Failed to upgrade pip in virtual environments", stderr)
+        self.assertIn("broken-venv", stderr)
 
     def test_plugin_01_single(self):
         """Run the command to enable or disable a plugin."""
